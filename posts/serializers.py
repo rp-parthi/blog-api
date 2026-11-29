@@ -6,4 +6,4 @@ class PostSerializer(serializers.ModelSerializer):
 
     class Meta:
         model = Post
-        fields = ["id", "title", "author", "body", "created_at", "language"]
+        fields = ["id", "title", "author", "body", "created_at", "language", "is_published"]

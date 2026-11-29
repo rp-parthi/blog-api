@@ -15,6 +15,7 @@ class Post(models.Model):
     body = models.TextField()
     created_at = models.DateTimeField(auto_now_add=True)
     language = models.CharField(max_length=2, choices=LANGUAGE_CHOICES, default="en")
+    is_published = models.BooleanField(default=False)
 
     def __str__(self) -> str:
         return self.title
