@@ -4,6 +4,13 @@ from django.utils.text import slugify
 
 LANGUAGE_CHOICES = [("en", "English"), ("ta", "Tamil"),]
 
+class Tag(models.Model):
+    name = models.CharField(max_length=50, unique=True)
+    slug = models.SlugField(max_length=60, unique=True)
+
+    def __str__(self) -> str:
+        return self.name
+
 class Post(models.Model):
     title = models.CharField(max_length=200)
     author = models.ForeignKey(
@@ -18,6 +25,7 @@ class Post(models.Model):
     language = models.CharField(max_length=2, choices=LANGUAGE_CHOICES, default="en")
     is_published = models.BooleanField(default=False)
     slug = models.SlugField(max_length=200, unique=True, null=True, blank=True)
+    tags = models.ManyToManyField(Tag, related_name="posts", blank=True)
 
     def save(self, *args, **kwargs):
         if not self.slug:
