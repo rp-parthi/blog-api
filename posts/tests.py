@@ -1,8 +1,9 @@
+from django.conf import settings
 from django.contrib.auth.models import User
 from django.urls import reverse
-from django.conf import settings
 from rest_framework import status
 from rest_framework.test import APITestCase
+
 from .models import Post
 
 
@@ -215,3 +216,75 @@ class PostDraftVisibilityTest(APITestCase):
 
         self.assertEqual(response.status_code, status.HTTP_201_CREATED)
         self.assertFalse(response.data["is_published"])
+
+
+class PostSlugTest(APITestCase):
+    def setUp(self):
+        self.author = User.objects.create_user(username="author", password="pass12345")
+        self.existing = Post.objects.create(
+            title="Slug post",
+            body="Slug body",
+            author=self.author,
+            is_published=True,
+            slug="slug-post",
+        )
+
+    def create_via_api(self, **fields):
+        self.client.force_authenticate(user=self.author)
+        payload = {"title": "Anything", "body": "Body", **fields}
+        url = reverse("post-list")
+        return self.client.post(url, payload, format="json")
+
+    def test_slug_is_generated_from_title(self):
+        response = self.create_via_api(title="My first post")
+
+        self.assertEqual(response.status_code, status.HTTP_201_CREATED)
+        self.assertEqual(response.data["slug"], "my-first-post")
+
+    def test_duplicate_titles_get_numeric_suffix(self):
+        response = self.create_via_api(title="Slug post")
+
+        self.assertEqual(response.status_code, status.HTTP_201_CREATED)
+        self.assertEqual(response.data["slug"], "slug-post-2")
+
+    def test_tamil_title_falls_back_to_post(self):
+        first = self.create_via_api(title="தமிழ்")
+        second = self.create_via_api(title="இடுகை")
+
+        self.assertEqual(first.data["slug"], "post")
+        self.assertEqual(second.data["slug"], "post-2")
+
+    def test_explicit_slug_is_respected(self):
+        response = self.create_via_api(title="தமிழ்", slug="tamil-intro")
+
+        self.assertEqual(response.status_code, status.HTTP_201_CREATED)
+        self.assertEqual(response.data["slug"], "tamil-intro")
+
+    def test_duplicate_explicit_slug_is_rejected(self):
+        response = self.create_via_api(title="Other", slug="slug-post")
+
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertIn("slug", response.data)
+        self.assertEqual(Post.objects.count(), 1)
+
+    def test_tamil_characters_in_slug_are_rejected(self):
+        response = self.create_via_api(title="Other", slug="தமிழ்")
+
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertIn("slug", response.data)
+
+    def test_editing_title_keeps_slug(self):
+        post = Post.objects.create(
+            title="Original title", body="Body", author=self.author, is_published=True
+        )
+        self.assertEqual(post.slug, "original-title")
+        self.client.force_authenticate(user=self.author)
+        url = reverse("post-detail", kwargs={"pk": post.pk})
+        payload = {"title": "Totally different"}
+
+        response = self.client.patch(url, payload, format="json")
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        post.refresh_from_db()
+        self.assertEqual(post.title, "Totally different")
+        self.assertEqual(post.slug, "original-title")
