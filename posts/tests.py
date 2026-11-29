@@ -1,5 +1,6 @@
 from django.contrib.auth.models import User
 from django.urls import reverse
+from django.conf import settings
 from rest_framework import status
 from rest_framework.test import APITestCase
 from .models import Post
@@ -19,7 +20,7 @@ class PostAPITest(APITestCase):
         response = self.client.get(url)
         # Assert
         self.assertEqual(response.status_code, status.HTTP_200_OK)
-        self.assertEqual(len(response.data), 2)
+        self.assertEqual(len(response.data["results"]), 2)
 
     def test_create_requires_login(self):
         url = reverse("post-list")
@@ -57,8 +58,8 @@ class PostAPITest(APITestCase):
         response = self.client.get(url, payload)
 
         self.assertEqual(response.status_code, status.HTTP_200_OK)
-        self.assertEqual(len(response.data), 1)
-        self.assertEqual(response.data[0]["language"], "ta")
+        self.assertEqual(response.data["count"], 1)
+        self.assertEqual(response.data["results"][0]["language"], "ta")
 
     def test_reject_delete_without_login(self):
         url = reverse("post-detail", kwargs={"pk": self.ta_post.pk})
@@ -116,3 +117,28 @@ class PostAPITest(APITestCase):
         self.assertEqual(response.status_code, status.HTTP_201_CREATED)
         new_post = Post.objects.get(pk=response.data["id"])
         self.assertEqual(new_post.author, self.user1)
+
+    def test_list_is_paginated(self):
+        Post.objects.bulk_create(
+            [
+                Post(title=f"Dummy {i}", body=f"Body {i}", author=self.user1, language="en")
+                for i in range(12)
+            ]
+        )
+        page_size = settings.REST_FRAMEWORK["PAGE_SIZE"]
+        total = Post.objects.count()
+        url = reverse("post-list")
+
+        response = self.client.get(url)
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertEqual(response.data["count"], total)
+        self.assertEqual(len(response.data["results"], page_size))
+        self.assertIsNotNone(response.data["next"])
+        self.assertIsNone(response.data["previous"])
+
+        page_two = self.client.get(url, {"page": 2})
+
+        self.assertEqual(page_two.status_code, status.HTTP_200_OK)
+        self.assertEqual(len(page_two.data["results"]), page_size)
+        self.assertIsNotNone(page_two.data["previous"])
