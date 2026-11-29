@@ -63,7 +63,7 @@ class PostAPITest(APITestCase):
         self.assertEqual(response.data["results"][0]["language"], "ta")
 
     def test_reject_delete_without_login(self):
-        url = reverse("post-detail", kwargs={"pk": self.ta_post.pk})
+        url = reverse("post-detail", kwargs={"slug": self.ta_post.slug})
 
         response = self.client.delete(url)
 
@@ -71,7 +71,7 @@ class PostAPITest(APITestCase):
         self.assertTrue(Post.objects.filter(pk=self.ta_post.pk).exists())
 
     def test_post_not_found(self):
-        url = reverse("post-detail", kwargs={"pk": 999})
+        url = reverse("post-detail", kwargs={"slug": "does-not-exist"})
 
         response = self.client.get(url)
 
@@ -79,7 +79,7 @@ class PostAPITest(APITestCase):
 
     def test_user1_can_rename_own_post(self):
         self.client.force_authenticate(user=self.user1)
-        url = reverse("post-detail", kwargs={"pk": self.en_post.pk})
+        url = reverse("post-detail", kwargs={"slug": self.en_post.slug})
         payload = {"title": "Renamed"}
 
         response = self.client.patch(url, payload, format="json")
@@ -90,7 +90,7 @@ class PostAPITest(APITestCase):
 
     def test_patch_other_author_post(self):
         self.client.force_authenticate(user=self.user1)
-        url = reverse("post-detail", kwargs={"pk": self.ta_post.pk})
+        url = reverse("post-detail", kwargs={"slug": self.ta_post.slug})
         payload = {"title": "Hacked"}
 
         response = self.client.patch(url, payload, format="json")
@@ -101,7 +101,7 @@ class PostAPITest(APITestCase):
 
     def test_delete_own_post(self):
         self.client.force_authenticate(user=self.user1)
-        url = reverse("post-detail", kwargs={"pk": self.en_post.pk})
+        url = reverse("post-detail", kwargs={"slug": self.en_post.slug})
 
         response = self.client.delete(url)
 
@@ -176,13 +176,13 @@ class PostDraftVisibilityTest(APITestCase):
         self.assertNotIn(self.draft.pk, self.list_ids())
 
     def test_anonymous_cannot_open_draft_detail(self):
-        url = reverse("post-detail", kwargs={"pk": self.draft.pk})
+        url = reverse("post-detail", kwargs={"slug": self.draft.slug})
         response = self.client.get(url)
         self.assertEqual(response.status_code, status.HTTP_404_NOT_FOUND)
 
     def test_other_user_cannot_open_draft_details(self):
         self.client.force_authenticate(user=self.other)
-        url = reverse("post-detail", kwargs={"pk": self.draft.pk})
+        url = reverse("post-detail", kwargs={"slug": self.draft.slug})
 
         response = self.client.get(url)
 
@@ -190,7 +190,7 @@ class PostDraftVisibilityTest(APITestCase):
 
     def test_author_can_open_own_draft_detail(self):
         self.client.force_authenticate(user=self.author)
-        url = reverse("post-detail", kwargs={"pk": self.draft.pk})
+        url = reverse("post-detail", kwargs={"slug": self.draft.slug})
 
         response = self.client.get(url)
 
@@ -198,7 +198,7 @@ class PostDraftVisibilityTest(APITestCase):
 
     def test_author_can_publish_draft(self):
         self.client.force_authenticate(user=self.author)
-        url = reverse("post-detail", kwargs={"pk": self.draft.pk})
+        url = reverse("post-detail", kwargs={"slug": self.draft.slug})
         payload = {"is_published": True}
 
         response = self.client.patch(url, payload, format="json")
@@ -279,7 +279,7 @@ class PostSlugTest(APITestCase):
         )
         self.assertEqual(post.slug, "original-title")
         self.client.force_authenticate(user=self.author)
-        url = reverse("post-detail", kwargs={"pk": post.pk})
+        url = reverse("post-detail", kwargs={"slug": post.slug})
         payload = {"title": "Totally different"}
 
         response = self.client.patch(url, payload, format="json")
@@ -288,3 +288,57 @@ class PostSlugTest(APITestCase):
         post.refresh_from_db()
         self.assertEqual(post.title, "Totally different")
         self.assertEqual(post.slug, "original-title")
+
+
+class PostLookupBySlugTest(APITestCase):
+    def setUp(self) -> None:
+        self.author = User.objects.create_user(username="author", password="pass12345")
+        self.published = Post.objects.create(
+            title="Slug post",
+            body="Slug body",
+            author=self.author,
+            is_published=True,
+            slug="slug-post"
+        )
+        self.draft = Post.objects.create(
+            title="Draft post",
+            body="Draft body",
+            author=self.author,
+            is_published=False,
+            slug="draft-post"
+        )
+
+    def test_post_open_at_its_slug(self):
+        url = reverse("post-detail", kwargs={"slug": self.published.slug})
+        response = self.client.get(url)
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertEqual(response.data["id"], self.published.pk)
+
+    def test_unknown_slug_returns_404(self):
+        url = reverse("post-detail", kwargs={"slug": "unknown-slug"})
+        response = self.client.get(url)
+
+        self.assertEqual(response.status_code, status.HTTP_404_NOT_FOUND)
+
+    def test_anonymous_cannot_open_draft_by_slug(self):
+        url = reverse("post-detail", kwargs={"slug": self.draft.slug})
+        response = self.client.get(url)
+        self.assertEqual(response.status_code, status.HTTP_404_NOT_FOUND)
+
+    def test_author_can_open_own_draft_by_slug(self):
+        self.client.force_authenticate(user=self.author)
+        url = reverse("post-detail", kwargs={"slug": self.draft.slug})
+        response = self.client.get(url)
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertFalse(response.data["is_published"])
+
+    def test_author_can_delete_post_by_slug(self):
+        self.client.force_authenticate(user=self.author)
+        url = reverse("post-detail", kwargs={"slug": self.published.slug})
+        response = self.client.delete(url)
+        self.assertEqual(response.status_code, status.HTTP_204_NO_CONTENT)
+        self.assertFalse(Post.objects.filter(pk=self.published.pk).exists())
+        self.assertEqual(self.client.get(url).status_code, status.HTTP_404_NOT_FOUND)
+
+   
