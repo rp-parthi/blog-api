@@ -341,4 +341,31 @@ class PostLookupBySlugTest(APITestCase):
         self.assertFalse(Post.objects.filter(pk=self.published.pk).exists())
         self.assertEqual(self.client.get(url).status_code, status.HTTP_404_NOT_FOUND)
 
-   
+
+    def test_slug_cannot_be_changed_after_creation(self):
+        self.client.force_authenticate(user=self.author)
+        url = reverse("post-detail", kwargs={"slug": self.published.slug})
+        payload = {"slug": "updated-slug"}
+
+        response = self.client.patch(url, payload, format="json")
+
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertIn("slug", response.data)
+        self.published.refresh_from_db()
+        self.assertEqual(self.published.slug, "slug-post")
+        self.assertEqual(self.client.get(url).status_code, status.HTTP_200_OK)
+        new_url = reverse("post-detail", kwargs={"slug": "updated-slug"})
+        self.assertEqual(self.client.get(new_url).status_code, status.HTTP_404_NOT_FOUND)
+
+    def test_same_slug_is_allowed(self):
+        self.client.force_authenticate(user=self.author)
+        url = reverse("post-detail", kwargs={"slug": self.published.slug})
+        payload = {"title": "new title", "slug": "slug-post"}
+
+        response = self.client.patch(url, payload, format="json")
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertIn(response.data["title"], "new title")
+        self.published.refresh_from_db()
+        self.assertEqual(self.published.title, "new title")
+        self.assertEqual(self.published.slug, "slug-post")
