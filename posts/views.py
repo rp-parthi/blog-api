@@ -7,9 +7,11 @@ from .serializers import PostSerializer
 
 
 def visible_posts(user):
+    queryset = Post.objects.select_related("author").prefetch_related("tags")
     if user.is_authenticated:
-        return Post.objects.filter(Q(is_published=True) | Q(author=user))
-    return Post.objects.filter(is_published=True)
+        return queryset.filter(Q(is_published=True) | Q(author=user))
+    return queryset.filter(is_published=True)
+
 
 class PostListView(generics.ListCreateAPIView):
     serializer_class = PostSerializer
@@ -20,6 +22,9 @@ class PostListView(generics.ListCreateAPIView):
         language = self.request.query_params.get("language")
         if language:
             queryset = queryset.filter(language=language)
+        tag = self.request.query_params.get("tag")
+        if tag:
+            queryset = queryset.filter(tags__slug=tag)
         return queryset
 
     def perform_create(self, serializer):

@@ -4,7 +4,7 @@ from django.urls import reverse
 from rest_framework import status
 from rest_framework.test import APITestCase
 
-from .models import Post
+from .models import Post, Tag
 
 
 class PostAPITest(APITestCase):
@@ -368,3 +368,80 @@ class PostLookupBySlugTest(APITestCase):
         self.published.refresh_from_db()
         self.assertEqual(self.published.title, "new title")
         self.assertEqual(self.published.slug, "slug-post")
+
+
+class PostTagTest(APITestCase):
+    def setUp(self) -> None:
+        self.author = User.objects.create_user(username="author", password="pass12345")
+        self.django_tag = Tag.objects.create(name="Django", slug="django")
+        self.python_tag = Tag.objects.create(name="Python", slug="python")
+        self.published_tagged = Post.objects.create(
+            title="Published post tagged",
+            body="Published body tagged",
+            author=self.author,
+            is_published=True,
+        )
+        self.published_tagged.tags.add(self.django_tag)
+        self.published_not_tagged = Post.objects.create(
+            title="Published post not tagged",
+            body="Published body not tagged",
+            author=self.author,
+            is_published=True,
+        )
+        self.draft_tagged = Post.objects.create(
+            title="Draft post tagged",
+            body="Draft body tagged",
+            author=self.author,
+            is_published=False,
+        )
+        self.draft_tagged.tags.add(self.django_tag)
+
+    def test_tags_appear_as_slugs_in_list(self):
+        response = self.client.get(reverse("post-list"))
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        posts = {post["id"]: post for post in response.data["results"]}
+        self.assertEqual(posts[self.published_tagged.pk]["tags"], ["django"])
+        self.assertEqual(posts[self.published_not_tagged.pk]["tags"], [])
+
+    def test_tag_filter_returns_only_tagged_posts(self):
+        response = self.client.get(reverse("post-list"), {"tag": "django"})
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        ids = [post["id"] for post in response.data["results"]]
+        self.assertEqual(ids, [self.published_tagged.pk])
+        self.assertEqual(response.data["count"], 1)
+
+    def test_unknown_tag_returns_nothing(self):
+        response = self.client.get(reverse("post-list"), {"tag": "unknown"})
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertEqual(response.data["count"], 0)
+
+    def test_tag_filter_hides_tagged_draft_from_anonymous(self):
+        response = self.client.get(reverse("post-list"), {"tag": "django"})
+
+        ids = [post["id"] for post in response.data["results"]]
+        self.assertNotIn(self.draft_tagged.pk, ids)
+
+    def test_create_post_with_tag(self):
+        self.client.force_authenticate(user=self.author)
+        payload = {"title": "curl post", "body": "curl body", "tags": ["python"]}
+
+        response = self.client.post(reverse("post-list"), payload, format="json")
+
+        self.assertEqual(response.status_code, status.HTTP_201_CREATED)
+        self.assertEqual(response.data["tags"], ["python"])
+        new_post = Post.objects.get(pk=response.data["id"])
+        self.assertEqual(list(new_post.tags.all()), [self.python_tag])
+
+    def test_create_post_with_unknown_tag_is_rejected(self):
+        self.client.force_authenticate(user=self.author)
+        payload = {"title": "curl post", "body": "curl body", "tags": ["no-such-tag"]}
+        count_before = Post.objects.count()
+
+        response = self.client.post(reverse("post-list"), payload, format="json")
+
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertIn("tags", response.data)
+        self.assertEqual(Post.objects.count(), count_before)
