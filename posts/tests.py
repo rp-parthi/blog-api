@@ -341,7 +341,6 @@ class PostLookupBySlugTest(APITestCase):
         self.assertFalse(Post.objects.filter(pk=self.published.pk).exists())
         self.assertEqual(self.client.get(url).status_code, status.HTTP_404_NOT_FOUND)
 
-
     def test_slug_cannot_be_changed_after_creation(self):
         self.client.force_authenticate(user=self.author)
         url = reverse("post-detail", kwargs={"slug": self.published.slug})
