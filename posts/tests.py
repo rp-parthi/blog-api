@@ -1,3 +1,5 @@
+from re import search
+
 from django.conf import settings
 from django.contrib.auth.models import User
 from django.urls import reverse
@@ -397,7 +399,8 @@ class PostTagTest(APITestCase):
         self.draft_tagged.tags.add(self.django_tag)
 
     def test_tags_appear_as_slugs_in_list(self):
-        response = self.client.get(reverse("post-list"))
+        url = reverse("post-list")
+        response = self.client.get(url)
 
         self.assertEqual(response.status_code, status.HTTP_200_OK)
         posts = {post["id"]: post for post in response.data["results"]}
@@ -405,7 +408,9 @@ class PostTagTest(APITestCase):
         self.assertEqual(posts[self.published_not_tagged.pk]["tags"], [])
 
     def test_tag_filter_returns_only_tagged_posts(self):
-        response = self.client.get(reverse("post-list"), {"tag": "django"})
+        url = reverse("post-list")
+        query_params = {"tag": "django"}
+        response = self.client.get(url, query_params)
 
         self.assertEqual(response.status_code, status.HTTP_200_OK)
         ids = [post["id"] for post in response.data["results"]]
@@ -413,22 +418,27 @@ class PostTagTest(APITestCase):
         self.assertEqual(response.data["count"], 1)
 
     def test_unknown_tag_returns_nothing(self):
-        response = self.client.get(reverse("post-list"), {"tag": "unknown"})
+        url = reverse("post-list")
+        query_params = {"tag": "unknown"}
+        response = self.client.get(url, query_params)
 
         self.assertEqual(response.status_code, status.HTTP_200_OK)
         self.assertEqual(response.data["count"], 0)
 
     def test_tag_filter_hides_tagged_draft_from_anonymous(self):
-        response = self.client.get(reverse("post-list"), {"tag": "django"})
+        url = reverse("post-list")
+        query_params = {"tag": "django"}
+        response = self.client.get(url, query_params)
 
         ids = [post["id"] for post in response.data["results"]]
         self.assertNotIn(self.draft_tagged.pk, ids)
 
     def test_create_post_with_tag(self):
         self.client.force_authenticate(user=self.author)
+        url = reverse("post-list")
         payload = {"title": "curl post", "body": "curl body", "tags": ["python"]}
 
-        response = self.client.post(reverse("post-list"), payload, format="json")
+        response = self.client.post(url, payload, format="json")
 
         self.assertEqual(response.status_code, status.HTTP_201_CREATED)
         self.assertEqual(response.data["tags"], ["python"])
@@ -437,11 +447,94 @@ class PostTagTest(APITestCase):
 
     def test_create_post_with_unknown_tag_is_rejected(self):
         self.client.force_authenticate(user=self.author)
+        url = reverse("post-list")
         payload = {"title": "curl post", "body": "curl body", "tags": ["no-such-tag"]}
         count_before = Post.objects.count()
 
-        response = self.client.post(reverse("post-list"), payload, format="json")
+        response = self.client.post(url, payload, format="json")
 
         self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
         self.assertIn("tags", response.data)
         self.assertEqual(Post.objects.count(), count_before)
+
+
+class PostSearchTest(APITestCase):
+    def setUp(self):
+        self.author = User.objects.create_user(username="author", password="pass12345")
+        self.published_alpha = Post.objects.create(
+            title="Published alpha",
+            body="Published body shared",
+            author=self.author,
+            language="en",
+            is_published=True,
+        )
+        self.published_beta = Post.objects.create(
+            title="Published post",
+            body="Published beta body",
+            author=self.author,
+            language="en",
+            is_published=True,
+        )
+        self.published_tamil = Post.objects.create(
+            title="தமிழ் title",
+            body="தமிழ் body shared",
+            author=self.author,
+            language="ta",
+            is_published=True,
+        )
+        self.draft = Post.objects.create(
+            title="draft title",
+            body="draft body secret",
+            author=self.author,
+            is_published=False,
+        )
+
+    def search_ids(self, **params):
+        url = reverse("post-list")
+        response = self.client.get(url, params)
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        return [post["id"] for post in response.data["results"]]
+
+    def test_title_match(self):
+        results = self.search_ids(search="alpha")
+        self.assertEqual(results, [self.published_alpha.pk])
+
+    def test_body_match(self):
+        results = self.search_ids(search="beta")
+        self.assertEqual(results, [self.published_beta.pk])
+
+    def test_search_is_case_insensitive(self):
+        results = self.search_ids(search="ALPHA")
+        self.assertEqual(results, [self.published_alpha.pk])
+
+    def test_no_match_returns_nothing(self):
+        results = self.search_ids(search="no-match")
+        self.assertEqual(results, [])
+
+    def test_tamil_term_finds_tamil_post(self):
+        results = self.search_ids(search="தமிழ்")
+        self.assertEqual(results, [self.published_tamil.pk])
+
+    def test_search_and_language_must_both_match(self):
+        results = self.search_ids(search="shared")
+        self.assertCountEqual(results, [self.published_alpha.pk, self.published_tamil.pk])
+
+        combined1 = self.search_ids(search="shared", language="ta")
+        self.assertEqual(combined1, [self.published_tamil.pk])
+
+        combined2 = self.search_ids(search="shared", language="en")
+        self.assertEqual(combined2, [self.published_alpha.pk])
+
+    def test_empty_search_returns_all_visible_posts(self):
+        results = self.search_ids(search="")
+        self.assertCountEqual(results, [self.published_alpha.pk, self.published_beta.pk, self.published_tamil.pk])
+
+    def test_search_does_not_leak_draft_to_anonmyous(self):
+        results = self.search_ids(search="secret")
+        self.assertEqual(results, [])
+
+    def test_author_can_find_own_draft(self):
+        self.client.force_authenticate(user=self.author)
+        results = self.search_ids(search="secret")
+
+        self.assertEqual(results, [self.draft.pk])

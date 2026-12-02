@@ -1,5 +1,5 @@
 from django.db.models import Q
-from rest_framework import generics, permissions
+from rest_framework import filters, generics, permissions
 
 from .models import Post
 from .permissions import IsAuthorOrReadOnly
@@ -16,13 +16,14 @@ def visible_posts(user):
 class PostListView(generics.ListCreateAPIView):
     serializer_class = PostSerializer
     permission_classes = [permissions.IsAuthenticatedOrReadOnly]
-
+    filter_backends = [filters.SearchFilter]
+    search_fields = ["title", "body"]
     def get_queryset(self):
         queryset = visible_posts(self.request.user)
         language = self.request.query_params.get("language")
+        tag = self.request.query_params.get("tag")
         if language:
             queryset = queryset.filter(language=language)
-        tag = self.request.query_params.get("tag")
         if tag:
             queryset = queryset.filter(tags__slug=tag)
         return queryset
