@@ -538,3 +538,80 @@ class PostSearchTest(APITestCase):
         results = self.search_ids(search="secret")
 
         self.assertEqual(results, [self.draft.pk])
+
+
+class PostExcerptTest(APITestCase):
+    def setUp(self) -> None:
+        self.author = User.objects.create_user(username="author", password="pass12345")
+        self.published_alpha = Post.objects.create(
+            title="Published alpha",
+            body="Published alpha body",
+            author=self.author,
+            language="en",
+            is_published=True,
+            excerpt="The excerpt of published alpha",
+        )
+        self.published_beta = Post.objects.create(
+            title="Published beta",
+            body="Published beta body",
+            author=self.author,
+            language="en",
+            is_published=True,
+            excerpt="The excerpt of published beta",
+        )
+
+    def create_via_api(self, **fields):
+        self.client.force_authenticate(user=self.author)
+        payload = {"title": "Curl post", "body": "curl body", **fields}
+        return self.client.post(reverse("post-list"), payload, format="json")
+
+    def test_excerpt_appears_in_list(self):
+        response = self.client.get(reverse("post-list"))
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        excerpts = {post["id"]: post["excerpt"] for post in response.data["results"]}
+        self.assertEqual(excerpts[self.published_alpha.pk], "The excerpt of published alpha")
+        self.assertEqual(excerpts[self.published_beta.pk], "The excerpt of published beta")
+
+    def test_create_with_excerpt_saves_it(self):
+        response = self.create_via_api(excerpt="A new curl excerpt")
+
+        self.assertEqual(response.status_code, status.HTTP_201_CREATED)
+        self.assertEqual(response.data["excerpt"], "A new curl excerpt")
+        new_post = Post.objects.get(pk=response.data["id"])
+        self.assertEqual(new_post.excerpt, "A new curl excerpt")
+
+    def test_create_without_excerpt_gives_empty_string(self):
+        response = self.create_via_api()
+
+        self.assertEqual(response.status_code, status.HTTP_201_CREATED)
+        self.assertEqual(response.data["excerpt"], "")
+        new_post = Post.objects.get(pk=response.data["id"])
+        self.assertEqual(new_post.excerpt, "")
+
+    def test_excerpt_of_300_characters_is_accepted(self):
+        response = self.create_via_api(excerpt="x" * 300)
+
+        self.assertEqual(response.status_code, status.HTTP_201_CREATED)
+        self.assertEqual(len(response.data["excerpt"]), 300)
+
+    def test_excerpt_of_301_characters_is_rejected(self):
+        count_before = Post.objects.count()
+
+        response = self.create_via_api(excerpt="x" * 301)
+
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertIn("excerpt", response.data)
+        self.assertEqual(Post.objects.count(), count_before)
+
+    def test_author_can_edit_excerpt(self):
+        self.client.force_authenticate(user=self.author)
+        url = reverse("post-detail", kwargs={"slug": self.published_alpha.slug})
+        slug_before = self.published_alpha.slug
+
+        response = self.client.patch(url, {"excerpt": "updated excerpt"}, format="json")
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.published_alpha.refresh_from_db()
+        self.assertEqual(self.published_alpha.excerpt, "updated excerpt")
+        self.assertEqual(self.published_alpha.slug, slug_before)

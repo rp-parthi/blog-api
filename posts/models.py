@@ -26,6 +26,7 @@ class Post(models.Model):
     is_published = models.BooleanField(default=False)
     slug = models.SlugField(max_length=200, unique=True, null=True, blank=True)
     tags = models.ManyToManyField(Tag, related_name="posts", blank=True)
+    excerpt = models.CharField(max_length=300, blank=True)
 
     def save(self, *args, **kwargs):
         if not self.slug:
