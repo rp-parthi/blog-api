@@ -19,7 +19,7 @@ Python, Django, Django REST Framework, python-markdown with Pygments, nh3 (HTML 
 ## Quick start
 
 ```bash
-git clone https://github.com/USERNAME/blog-api.git
+git clone https://github.com/rp-parthi/blog-api.git
 cd blog-api
 python3 -m venv venv
 source venv/bin/activate
