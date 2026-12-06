@@ -1,13 +1,12 @@
-from re import search
-
 from django.conf import settings
 from django.contrib.auth.models import User
 from django.urls import reverse
 from rest_framework import status
 from rest_framework.test import APITestCase
+from django.test import SimpleTestCase
 
 from .models import Post, Tag
-
+from .rendering import render_markdown
 
 class PostAPITest(APITestCase):
     def setUp(self) -> None:
@@ -615,3 +614,94 @@ class PostExcerptTest(APITestCase):
         self.published_alpha.refresh_from_db()
         self.assertEqual(self.published_alpha.excerpt, "updated excerpt")
         self.assertEqual(self.published_alpha.slug, slug_before)
+
+
+class RenderMarkdownTest(SimpleTestCase):
+    def test_script_tag_and_its_content_are_removed(self):
+        html = render_markdown("hello <script>alert('xss')</script>")
+
+        self.assertNotIn("<script", html)
+        self.assertNotIn("alert", html)
+
+    def test_bold_becomes_strong(self):
+        html = render_markdown("**bold**")
+
+        self.assertIn("<strong>bold</strong>", html)
+
+    def test_event_handler_attribute_is_removed(self):
+        html = render_markdown("hello <img src=x onerror=alert(1)>")
+
+        self.assertNotIn("onerror", html)
+
+    def test_javascript_link_is_neutralised(self):
+        html = render_markdown("[click](javascript:alert(1))")
+
+        self.assertNotIn("javascript: ", html)
+        self.assertIn("click", html)
+
+    def test_code_block_keeps_highlight_class(self):
+        html = render_markdown("```python\nprint('hi)\n```")
+
+        self.assertIn('class="codehilite"', html)
+
+    def test_markdown_table_becomes_html_table(self):
+        html = render_markdown("| a | b |\n|---|---|\n| 1 | 2 |")
+
+        self.assertIn("<table>", html)
+        self.assertIn("<td>1</td>", html)
+
+    def test_tamil_text_is_unchanged(self):
+        html = render_markdown("தமிழ்")
+
+        self.assertIn("தமிழ்", html)
+
+    def test_empty_and_blank_input_give_empty_output(self):
+        self.assertEqual(render_markdown(""), "")
+        self.assertEqual(render_markdown("  "), "")
+
+
+class PostBodyHtmlTest(APITestCase):
+    def setUp(self) -> None:
+        self.author = User.objects.create_user(username="author", password="pass12345")
+        self.bold_post = Post.objects.create(
+            title="Bold post",
+            body="Published alpha **bold**",
+            author=self.author,
+            is_published=True,
+        )
+
+    def test_detail_returns_raw_body_and_rendered_html(self):
+        url = reverse("post-detail", kwargs={"slug": self.bold_post.slug})
+
+        response = self.client.get(url)
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertEqual(response.data["body"], "Published alpha **bold**")
+        self.assertIn("<strong>bold</strong>", response.data["body_html"])
+
+    def test_script_in_stored_body_is_not_rendered_when_read_back(self):
+        post = Post.objects.create(
+            title="Old script post",
+            body="Hello <script>alert(1)</script> end",
+            author=self.author,
+            is_published=True,
+        )
+        url = reverse("post-detail", kwargs={"slug": post.slug})
+
+        response = self.client.get(url)
+
+        self.assertNotIn("<script", response.data["body_html"])
+        self.assertNotIn("alert", response.data["body_html"])
+
+    def test_script_is_stored_unchanged_but_not_rendered(self):
+        self.client.force_authenticate(user=self.author)
+        url = reverse("post-list")
+        payload = {"title": "Script post", "body": "Hello <script>alert(1)</script> end"}
+
+        response = self.client.post(url, payload, format="json")
+
+        self.assertEqual(response.status_code, status.HTTP_201_CREATED)
+        stored = Post.objects.get(pk=response.data["id"])
+        self.assertEqual(stored.body, payload["body"])
+        self.assertNotIn("<script", response.data["body_html"])
+        self.assertNotIn("alert", response.data["body_html"])
