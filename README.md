@@ -1,6 +1,6 @@
 # Blog API
 
-![tests](https://github.com/USERNAME/blog-api/actions/workflows/tests.yml/badge.svg)
+![tests](https://github.com/rp-parthi/blog-api/actions/workflows/tests.yml/badge.svg)
 
 A blog API with Tamil and English posts, drafts, tags, search and safe Markdown rendering. Built with Django and Django REST Framework.
 
